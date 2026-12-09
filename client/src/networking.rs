@@ -1,4 +1,4 @@
-use shared::{ClientMessage, Serializable, ServerMessage};
+use shared::{ClientMessage, Position, Serializable, ServerMessage};
 use std::io;
 use std::net::UdpSocket;
 use std::sync::atomic;
@@ -38,8 +38,8 @@ impl Client {
     pub fn join(&self) -> std::io::Result<u32> {
         let msg = shared::ClientMessage::Join();
         let mut buf: Vec<u8> = Vec::new();
-        msg.serialize(&mut buf)?;
-        self.socket.send_to(&mut buf, shared::SERVER_ADDR)?;
+        msg.serialize(&mut buf);
+        self.socket.send_to(&buf, shared::SERVER_ADDR)?;
 
         let mut rec_buf = [0; 1000];
         let (size, _) = self.socket.recv_from(&mut rec_buf)?;
@@ -58,9 +58,17 @@ impl Client {
     pub fn leave(&self) -> std::io::Result<()> {
         let msg = shared::ClientMessage::Leave();
         let mut buf: Vec<u8> = Vec::new();
-        msg.serialize(&mut buf)?;
+        msg.serialize(&mut buf);
         println!("leaving msg = {}", buf[0]);
-        self.socket.send_to(&mut buf, shared::SERVER_ADDR)?;
+        self.socket.send_to(&buf, shared::SERVER_ADDR)?;
+        Ok(())
+    }
+
+    pub fn update_position(&self, pos: Position) -> std::io::Result<()> {
+        let msg = shared::ClientMessage::UpdatePosition(pos);
+        let mut buf: Vec<u8> = Vec::new();
+        msg.serialize(&mut buf);
+        self.socket.send_to(&buf, shared::SERVER_ADDR)?;
         Ok(())
     }
 

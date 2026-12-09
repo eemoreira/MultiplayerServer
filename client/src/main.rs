@@ -1,3 +1,4 @@
+use shared::Position;
 use std::thread;
 use std::time::Duration;
 
@@ -16,6 +17,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let my_id = client.join()?;
     println!("joined with id = {}", my_id);
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    client.update_position(Position::new(1.2, 3.1, -0.4))?;
     std::thread::sleep(std::time::Duration::from_secs(2));
     client.leave()?;
     println!("left!");

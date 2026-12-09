@@ -1,8 +1,19 @@
+use enumn::N;
+
 #[derive(Debug, Clone, Copy)]
 pub struct Position {
-    x: i64,
-    y: i64,
-    z: i64,
+    x: f32,
+    y: f32,
+    z: f32,
+}
+
+impl Position {
+    pub fn is_valid(&self) -> bool {
+        Self::is_f32_valid(self.x) && Self::is_f32_valid(self.y) && Self::is_f32_valid(self.z)
+    }
+    fn is_f32_valid(x: f32) -> bool {
+        !x.is_nan() && !x.is_infinite()
+    }
 }
 
 pub struct PlayerState {
@@ -15,16 +26,16 @@ pub struct GameState {
 }
 
 impl Position {
-    pub fn new(x: i64, y: i64, z: i64) -> Position {
+    pub fn new(x: f32, y: f32, z: f32) -> Position {
         Position { x, y, z }
     }
-    pub fn x(&self) -> i64 {
+    pub fn x(&self) -> f32 {
         self.x
     }
-    pub fn y(&self) -> i64 {
+    pub fn y(&self) -> f32 {
         self.y
     }
-    pub fn z(&self) -> i64 {
+    pub fn z(&self) -> f32 {
         self.z
     }
 }
@@ -57,10 +68,26 @@ pub enum ClientMessage {
     UpdatePosition(Position),
 }
 
+#[repr(u8)]
+#[derive(N)]
+pub enum ClientMessageType {
+    Join = 0,
+    Leave = 1,
+    HeartBeat = 2,
+    UpdatePosition = 3,
+}
+
 pub enum ServerMessage {
     // sends the whole state of the world, should happen only once per client connection.
     WorldState(GameState),
 
     // sends the client its id
     Hello(u32),
+}
+
+#[repr(u8)]
+#[derive(N)]
+pub enum ServerMessageType {
+    Hello = 0,
+    WorldState = 1,
 }

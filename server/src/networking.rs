@@ -1,4 +1,4 @@
-use shared::{ClientMessage, Serializable};
+use shared::{ClientMessage, Position, Serializable};
 use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
 use std::time;
@@ -7,12 +7,17 @@ const TICK_TIME: time::Duration = time::Duration::from_millis(1000);
 
 struct ClientInfo {
     last_seen: time::Instant,
+    current_position: Position,
     id: usize,
 }
 
 impl ClientInfo {
     pub fn new(last_seen: time::Instant, id: usize) -> Self {
-        ClientInfo { last_seen, id }
+        ClientInfo {
+            last_seen,
+            id,
+            current_position: Position::new(0.0, 0.0, 0.0),
+        }
     }
 }
 
@@ -30,13 +35,14 @@ impl Server {
         })
     }
 
-    pub fn run(&mut self) {
+    pub fn run(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let mut next_tick = time::Instant::now() + TICK_TIME;
         loop {
-            match self.process_tick(next_tick) {
-                Err(e) => println!("TODO: ERROR HANDELING -> {}", e),
-                Ok(_) => next_tick += TICK_TIME,
+            if let Err(e) = self.process_tick(next_tick) {
+                println!("FATAL ERROR ON SERVER, SHUTTING DOWN: {}", e);
+                return Err(e);
             }
+            next_tick += TICK_TIME;
         }
     }
 
@@ -60,8 +66,21 @@ impl Server {
                 Ok((size, addr)) => (size, addr),
             };
             let mut payload = &rec_buf[..size];
-            let client_msg = ClientMessage::deserialize(&mut payload)?;
-            self.process_message(addr, client_msg)?;
+            match ClientMessage::deserialize(&mut payload) {
+                Ok(client_msg) => {
+                    if let Err(e) = self.process_message(addr, client_msg) {
+                        println!("Error processing message {}", e);
+                        continue;
+                    }
+                }
+                Err(e) => {
+                    println!("Error deserializing client message: {}", e);
+                    continue;
+                }
+            }
+            if !payload.is_empty() {
+                println!("WARNING: paylaod not empty after deserialize");
+            }
         }
         Ok(())
     }
@@ -88,8 +107,8 @@ impl Server {
 
         let msg = shared::ServerMessage::Hello(0);
         let mut buf: Vec<u8> = Vec::new();
-        msg.serialize(&mut buf)?;
-        self.socket.send_to(&mut buf, addr)?;
+        msg.serialize(&mut buf);
+        self.socket.send_to(&buf, addr)?;
 
         Ok(())
     }
@@ -103,7 +122,7 @@ impl Server {
     fn on_heartbeat(&mut self, addr: SocketAddr) -> Result<(), Box<dyn std::error::Error>> {
         println!("TODO: client {} heartbeat", addr);
         if let Some(info) = self.clients.get_mut(&addr) {
-            *info = ClientInfo::new(time::Instant::now(), info.id)
+            info.last_seen = time::Instant::now();
         }
         Ok(())
     }
@@ -113,13 +132,26 @@ impl Server {
         addr: SocketAddr,
         pos: shared::Position,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        println!(
-            "TODO: client {} new position = ({}, {}, {})",
-            addr,
-            pos.x(),
-            pos.y(),
-            pos.z()
-        );
+        if let Some(info) = self.clients.get_mut(&addr) {
+            if !pos.is_valid() {
+                let id = info.id;
+                return Err(
+                    format!("ERROR: invalid position request from client with id '{id}'").into(),
+                );
+            }
+
+            println!(
+                "TODO: move the client {} with id {} from old position ({}, {}, {}) to new position = ({}, {}, {})",
+                addr,
+                info.id,
+                info.current_position.x(),
+                info.current_position.y(),
+                info.current_position.z(),
+                pos.x(),
+                pos.y(),
+                pos.z()
+            );
+        }
         Ok(())
     }
 }

@@ -13,4 +13,4 @@ mod packet;
 mod state;
 
 pub use packet::Serializable;
-pub use state::{ClientMessage, GameState, PlayerState, Position, ServerMessage};
+pub use state::{ClientMessage, ClientMessageType, ServerMessageType, GameState, PlayerState, Position, ServerMessage};
