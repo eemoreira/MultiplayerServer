@@ -16,11 +16,13 @@ impl Position {
     }
 }
 
+#[derive(Debug)]
 pub struct PlayerState {
     pos: Position,
-    id: u32,
+    id: u64,
 }
 
+#[derive(Debug)]
 pub struct GameState {
     players: Vec<PlayerState>,
 }
@@ -41,13 +43,13 @@ impl Position {
 }
 
 impl PlayerState {
-    pub fn new(pos: Position, id: u32) -> PlayerState {
+    pub fn new(pos: Position, id: u64) -> PlayerState {
         PlayerState { pos, id }
     }
     pub fn pos(&self) -> Position {
         self.pos
     }
-    pub fn id(&self) -> u32 {
+    pub fn id(&self) -> u64 {
         self.id
     }
 }
@@ -78,11 +80,12 @@ pub enum ClientMessageType {
 }
 
 pub enum ServerMessage {
-    // sends the whole state of the world, should happen only once per client connection.
+    // sends the whole state of the world, its the only form of communicating for now
+    // but in the future it should happen only once per client connection.
     WorldState(GameState),
 
     // sends the client its id
-    Hello(u32),
+    Hello(u64),
 }
 
 #[repr(u8)]

@@ -20,7 +20,7 @@
 // ┌────────────┬────────────────────────────────────────────────────┐
 // │  Variant   │                  Bytes                             │
 // ├────────────┼────────────────────────────────────────────────────┤
-// │ Hello      │ [0] + id (u32, 4 bytes) = 5 bytes                  │
+// │ Hello      │ [0] + id (u64, 8 bytes) = 9 bytes                  │
 // ├────────────┼────────────────────────────────────────────────────┤
 // │ WorldState │ [1] + count (u8) + count × (PlayerState (16 bytes) │
 // └────────────┴────────────────────────────────────────────────────┘
@@ -78,6 +78,18 @@ impl Serializable for u32 {
     }
 }
 
+impl Serializable for u64 {
+    fn serialize(&self, bytes: &mut Vec<u8>) {
+        bytes.extend_from_slice(&self.to_le_bytes())
+    }
+    fn deserialize(bytes: &mut &[u8]) -> std::io::Result<u64> {
+        let mut buf = [0; 8];
+        bytes.read_exact(&mut buf)?;
+        let result = u64::from_le_bytes(buf);
+        Ok(result)
+    }
+}
+
 impl Serializable for Position {
     fn serialize(&self, bytes: &mut Vec<u8>) {
         bytes.extend_from_slice(&self.x().to_le_bytes());
@@ -99,14 +111,14 @@ impl Serializable for PlayerState {
     }
     fn deserialize(bytes: &mut &[u8]) -> std::io::Result<PlayerState> {
         let pos = Position::deserialize(bytes)?;
-        let id = u32::deserialize(bytes)?;
+        let id = u64::deserialize(bytes)?;
         Ok(PlayerState::new(pos, id))
     }
 }
 
 impl Serializable for GameState {
     fn serialize(&self, bytes: &mut Vec<u8>) {
-        let length = self.players().len() as u8;
+        let length = u8::try_from(self.players().len()).unwrap_or(0);
         length.serialize(bytes);
         self.players()
             .iter()
@@ -191,7 +203,7 @@ impl Serializable for ServerMessage {
         let msg_type = u8::deserialize(bytes)?;
         match ServerMessageType::n(msg_type) {
             Some(ServerMessageType::Hello) => {
-                let id = u32::deserialize(bytes)?;
+                let id = u64::deserialize(bytes)?;
                 Ok(ServerMessage::Hello(id))
             }
             Some(ServerMessageType::WorldState) => {

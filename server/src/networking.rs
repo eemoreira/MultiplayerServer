@@ -3,16 +3,16 @@ use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
 use std::time;
 
-const TICK_TIME: time::Duration = time::Duration::from_millis(1000);
+const TICK_TIME: time::Duration = time::Duration::from_millis(50);
 
 struct ClientInfo {
     last_seen: time::Instant,
     current_position: Position,
-    id: usize,
+    id: u64,
 }
 
 impl ClientInfo {
-    pub fn new(last_seen: time::Instant, id: usize) -> Self {
+    pub fn new(last_seen: time::Instant, id: u64) -> Self {
         ClientInfo {
             last_seen,
             id,
@@ -21,9 +21,20 @@ impl ClientInfo {
     }
 }
 
+pub enum OutgoingDestination {
+    Single(SocketAddr),
+    All(),
+}
+
+pub struct OutgoingMsg {
+    msg: shared::ServerMessage,
+    destination: OutgoingDestination,
+}
+
 pub struct Server {
     clients: HashMap<SocketAddr, ClientInfo>,
     socket: UdpSocket,
+    id_counter: u64,
 }
 
 impl Server {
@@ -32,6 +43,7 @@ impl Server {
         Ok(Server {
             clients: HashMap::new(),
             socket,
+            id_counter: 0,
         })
     }
 
@@ -46,13 +58,17 @@ impl Server {
         }
     }
 
-    pub fn process_tick(
+    fn receive(
         &mut self,
         next_tick: time::Instant,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    ) -> Vec<Result<OutgoingMsg, Box<dyn std::error::Error>>> {
+        let mut msgs: Vec<Result<OutgoingMsg, Box<dyn std::error::Error>>> = Vec::new();
         let mut rec_buf = [0; 1000];
         while let Some(remaining) = next_tick.checked_duration_since(time::Instant::now()) {
-            self.socket.set_read_timeout(Some(remaining))?;
+            if let Err(e) = self.socket.set_read_timeout(Some(remaining)) {
+                msgs.push(Err(e.into()));
+                continue;
+            }
             let (size, addr) = match self.socket.recv_from(&mut rec_buf) {
                 Err(e) => match e.kind() {
                     std::io::ErrorKind::WouldBlock => {
@@ -61,16 +77,25 @@ impl Server {
                     std::io::ErrorKind::TimedOut => {
                         continue;
                     }
-                    _ => return Err(e.into()),
+                    std::io::ErrorKind::ConnectionRefused => {
+                        continue;
+                    }
+                    std::io::ErrorKind::ConnectionReset => {
+                        continue;
+                    }
+                    _ => {
+                        msgs.push(Err(e.into()));
+                        continue;
+                    }
                 },
                 Ok((size, addr)) => (size, addr),
             };
+
             let mut payload = &rec_buf[..size];
             match ClientMessage::deserialize(&mut payload) {
                 Ok(client_msg) => {
-                    if let Err(e) = self.process_message(addr, client_msg) {
-                        println!("Error processing message {}", e);
-                        continue;
+                    if let Some(server_msg) = self.process_message(addr, client_msg) {
+                        msgs.push(Ok(server_msg));
                     }
                 }
                 Err(e) => {
@@ -82,6 +107,62 @@ impl Server {
                 println!("WARNING: paylaod not empty after deserialize");
             }
         }
+
+        if let Some(server_msg) = self.on_end_tick() {
+            msgs.push(Ok(server_msg));
+        }
+        msgs
+    }
+
+    fn timed_out(info: &ClientInfo) -> bool {
+        if let Some(delta) = time::Instant::now().checked_duration_since(info.last_seen) {
+            delta > time::Duration::from_secs(shared::HEARTBEAT_TIMEOUT_LIMIT_SECONDS)
+        } else {
+            true
+        }
+    }
+
+    fn send_all(&mut self, msg: shared::ServerMessage) {
+        let mut buf: Vec<u8> = Vec::new();
+        msg.serialize(&mut buf);
+        for (addr, _) in self.clients.iter() {
+            if let Err(e) = self.socket.send_to(&buf, addr) {
+                println!(
+                    "{}: ERROR sending server msg to client with address {}",
+                    e, addr,
+                );
+            }
+        }
+    }
+
+    fn send_single(&mut self, addr: SocketAddr, msg: shared::ServerMessage) {
+        let mut buf: Vec<u8> = Vec::new();
+        msg.serialize(&mut buf);
+        if let Err(e) = self.socket.send_to(&buf, addr) {
+            println!(
+                "{}: ERROR sending server msg to client with addr {}",
+                e, addr
+            );
+        }
+    }
+
+    pub fn process_tick(
+        &mut self,
+        next_tick: time::Instant,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let msgs = self.receive(next_tick);
+        let _ = self.clients.extract_if(|_, info| Self::timed_out(info));
+
+        for outgoing in msgs {
+            match outgoing {
+                Ok(outgoing) => match outgoing.destination {
+                    OutgoingDestination::All() => self.send_all(outgoing.msg),
+                    OutgoingDestination::Single(addr) => self.send_single(addr, outgoing.msg),
+                },
+                Err(e) => return Err(e), // server error
+            };
+        }
+
         Ok(())
     }
 
@@ -89,59 +170,57 @@ impl Server {
         &mut self,
         client_addr: SocketAddr,
         msg: shared::ClientMessage,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    ) -> Option<OutgoingMsg> {
         match msg {
-            ClientMessage::Join() => self.on_join(client_addr)?,
-            ClientMessage::Leave() => self.on_leave(client_addr)?,
-            ClientMessage::HeartBeat() => self.on_heartbeat(client_addr)?,
-            ClientMessage::UpdatePosition(pos) => self.on_update_position(client_addr, pos)?,
+            ClientMessage::Join() => self.on_join(client_addr),
+            ClientMessage::Leave() => self.on_leave(client_addr),
+            ClientMessage::HeartBeat() => self.on_heartbeat(client_addr),
+            ClientMessage::UpdatePosition(pos) => self.on_update_position(client_addr, pos),
         }
-        Ok(())
     }
 
-    fn on_join(&mut self, addr: SocketAddr) -> Result<(), Box<dyn std::error::Error>> {
+    fn on_join(&mut self, addr: SocketAddr) -> Option<OutgoingMsg> {
         println!("TODO: client {} joined", addr);
-        self.clients
-            .entry(addr)
-            .or_insert(ClientInfo::new(time::Instant::now(), 0));
+        let client_info = self.clients.entry(addr).or_insert_with(|| {
+            let nxt_id = self.id_counter;
+            self.id_counter += 1;
+            ClientInfo::new(time::Instant::now(), nxt_id)
+        });
 
-        let msg = shared::ServerMessage::Hello(0);
-        let mut buf: Vec<u8> = Vec::new();
-        msg.serialize(&mut buf);
-        self.socket.send_to(&buf, addr)?;
-
-        Ok(())
+        Some(OutgoingMsg {
+            msg: shared::ServerMessage::Hello(client_info.id),
+            destination: OutgoingDestination::Single(addr),
+        })
     }
 
-    fn on_leave(&mut self, addr: SocketAddr) -> Result<(), Box<dyn std::error::Error>> {
+    fn on_leave(&mut self, addr: SocketAddr) -> Option<OutgoingMsg> {
         println!("TODO: client {} left", addr);
         self.clients.remove(&addr);
-        Ok(())
+        None
     }
 
-    fn on_heartbeat(&mut self, addr: SocketAddr) -> Result<(), Box<dyn std::error::Error>> {
-        println!("TODO: client {} heartbeat", addr);
+    fn on_heartbeat(&mut self, addr: SocketAddr) -> Option<OutgoingMsg> {
+        println!(
+            "client {} heartbeat at timestamp: {:#?}",
+            addr,
+            time::Instant::now()
+        );
         if let Some(info) = self.clients.get_mut(&addr) {
             info.last_seen = time::Instant::now();
         }
-        Ok(())
+        None
     }
 
     fn on_update_position(
         &mut self,
         addr: SocketAddr,
         pos: shared::Position,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        if let Some(info) = self.clients.get_mut(&addr) {
-            if !pos.is_valid() {
-                let id = info.id;
-                return Err(
-                    format!("ERROR: invalid position request from client with id '{id}'").into(),
-                );
-            }
-
+    ) -> Option<OutgoingMsg> {
+        if let Some(info) = self.clients.get_mut(&addr)
+            && pos.is_valid()
+        {
             println!(
-                "TODO: move the client {} with id {} from old position ({}, {}, {}) to new position = ({}, {}, {})",
+                "moving the client {} with id {} from old position ({}, {}, {}) to new position = ({}, {}, {})",
                 addr,
                 info.id,
                 info.current_position.x(),
@@ -151,7 +230,21 @@ impl Server {
                 pos.y(),
                 pos.z()
             );
+            info.current_position = pos;
         }
-        Ok(())
+        None
+    }
+
+    fn on_end_tick(&mut self) -> Option<OutgoingMsg> {
+        let players: Vec<shared::PlayerState> = self
+            .clients
+            .iter()
+            .map(|(_, info)| shared::PlayerState::new(info.current_position, info.id))
+            .collect();
+
+        Some(OutgoingMsg {
+            msg: shared::ServerMessage::WorldState(shared::GameState::new(players)),
+            destination: OutgoingDestination::All(),
+        })
     }
 }
