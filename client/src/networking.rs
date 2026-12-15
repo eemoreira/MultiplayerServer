@@ -1,5 +1,6 @@
 use shared::{Position, Serializable, ServerMessage};
 use signal_hook::{consts::SIGINT, consts::SIGTERM, iterator::Signals};
+use std::net::SocketAddr;
 use std::net::UdpSocket;
 use std::time;
 use std::time::Duration;
@@ -9,17 +10,20 @@ pub struct Client {
     id: Option<u64>,
     last_heartbeat: Option<time::Instant>,
     state: shared::GameState,
+    server_addr: SocketAddr,
 }
 
 impl Client {
     pub fn new(addr: &str, timeout: Duration) -> Result<Client, Box<dyn std::error::Error>> {
         let socket = UdpSocket::bind(addr)?;
         socket.set_read_timeout(Some(timeout))?;
+        let server_addr = shared::get_server_addr()?;
         Ok(Client {
             socket,
             state: shared::GameState::new(Vec::new()),
             last_heartbeat: None,
             id: None,
+            server_addr,
         })
     }
 
@@ -34,7 +38,7 @@ impl Client {
         let msg = shared::ClientMessage::Join();
         let mut buf: Vec<u8> = Vec::new();
         msg.serialize(&mut buf);
-        self.socket.send_to(&buf, shared::SERVER_ADDR)?;
+        self.socket.send_to(&buf, self.server_addr)?;
 
         let mut rec_buf = [0; 1000];
         let (size, _) = self.socket.recv_from(&mut rec_buf)?;
@@ -56,7 +60,7 @@ impl Client {
         let mut buf: Vec<u8> = Vec::new();
         msg.serialize(&mut buf);
         println!("leaving msg = {}", buf[0]);
-        self.socket.send_to(&buf, shared::SERVER_ADDR)?;
+        self.socket.send_to(&buf, self.server_addr)?;
         Ok(())
     }
 
@@ -64,7 +68,7 @@ impl Client {
         let msg = shared::ClientMessage::UpdatePosition(pos);
         let mut buf: Vec<u8> = Vec::new();
         msg.serialize(&mut buf);
-        self.socket.send_to(&buf, shared::SERVER_ADDR)?;
+        self.socket.send_to(&buf, self.server_addr)?;
         Ok(())
     }
 
@@ -113,7 +117,7 @@ impl Client {
         let mut buf: Vec<u8> = Vec::new();
         msg.serialize(&mut buf);
 
-        self.socket.send_to(&mut buf, shared::SERVER_ADDR)?;
+        self.socket.send_to(&mut buf, self.server_addr)?;
         self.last_heartbeat = Some(time::Instant::now());
         Ok(())
     }

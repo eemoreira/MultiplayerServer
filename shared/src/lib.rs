@@ -8,11 +8,22 @@
 //
 // the client should handle all of the ServerMessage types on their code, and vice-versa
 
-pub const SERVER_ADDR: &str = "127.0.0.1:9999";
+pub const SERVER_ADDR_NAME: &str = "eduardos-macbook-air.taildae696.ts.net:9999";
+//pub const SERVER_ADDR_NAME: &str = "127.0.0.1:9999";
 pub const HEARTBEAT_TIMEOUT_LIMIT_SECONDS: u64 = 5;
 pub const HEARTBEAT_TIME_SECONDS: u64 = 1;
+use std::net::{SocketAddr, ToSocketAddrs};
 mod packet;
 mod state;
+
+pub fn get_server_addr() -> Result<SocketAddr, Box<dyn std::error::Error>> {
+    let server_addr: Vec<SocketAddr> = SERVER_ADDR_NAME.to_socket_addrs()?.collect();
+    if server_addr.len() > 0 {
+        Ok(server_addr[0])
+    } else {
+        Err("unable to resolve server name".into())
+    }
+}
 
 pub use packet::Serializable;
 pub use state::{

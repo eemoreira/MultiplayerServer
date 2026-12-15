@@ -39,7 +39,8 @@ pub struct Server {
 
 impl Server {
     pub fn new() -> Result<Server, Box<dyn std::error::Error>> {
-        let socket = UdpSocket::bind(shared::SERVER_ADDR)?;
+        let addr = shared::get_server_addr()?;
+        let socket = UdpSocket::bind(addr)?;
         Ok(Server {
             clients: HashMap::new(),
             socket,

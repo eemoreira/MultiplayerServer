@@ -46,11 +46,17 @@ async fn main() {
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Port 0: let the OS pick a free local port, so several windows can run
     // on the same machine.
-    let mut client = Client::new("127.0.0.1:0", JOIN_TIMEOUT)?;
-    client
-        .join()
-        .map_err(|e| format!("could not join server at {} ({e}). Is it running?", shared::SERVER_ADDR))?;
-    let my_id = client.id().ok_or("joined, but the server did not give us an id")?;
+    let mut client = Client::new("0.0.0.0:0", JOIN_TIMEOUT)?;
+    let server_addr = shared::get_server_addr()?;
+    client.join().map_err(|e| {
+        format!(
+            "could not join server at {} ({e}). Is it running?",
+            server_addr
+        )
+    })?;
+    let my_id = client
+        .id()
+        .ok_or("joined, but the server did not give us an id")?;
 
     // Local copy of our own cell. We draw ourselves from this instead of
     // waiting for the server's echo, so movement feels instant
@@ -135,10 +141,19 @@ fn draw(client: &Client, my_id: u64, me: (i32, i32)) {
 
     // HUD.
     let hud_y = GRID_H as f32 * CELL;
-    draw_rectangle(0.0, hud_y, GRID_W as f32 * CELL, HUD_HEIGHT, Color::from_rgba(16, 16, 22, 255));
+    draw_rectangle(
+        0.0,
+        hud_y,
+        GRID_W as f32 * CELL,
+        HUD_HEIGHT,
+        Color::from_rgba(16, 16, 22, 255),
+    );
     let others = players.iter().filter(|p| p.id() != my_id).count();
     draw_text(
-        &format!("you: player {my_id} at ({}, {})   other players: {others}", me.0, me.1),
+        &format!(
+            "you: player {my_id} at ({}, {})   other players: {others}",
+            me.0, me.1
+        ),
         10.0,
         hud_y + 20.0,
         20.0,
@@ -176,7 +191,10 @@ fn color_for(id: u64) -> Color {
 /// Deterministic spawn point so players don't all start stacked at (0, 0).
 fn spawn_cell(id: u64) -> (i32, i32) {
     let id = id as i32;
-    ((id * 7 + 3).rem_euclid(GRID_W), (id * 5 + 2).rem_euclid(GRID_H))
+    (
+        (id * 7 + 3).rem_euclid(GRID_W),
+        (id * 5 + 2).rem_euclid(GRID_H),
+    )
 }
 
 // The protocol uses 3D float positions; the grid uses x/y cells and z = 0.
