@@ -1,6 +1,7 @@
 use enumn::N;
 
 #[derive(Debug, Clone, Copy)]
+#[repr(C)]
 pub struct Position {
     x: f32,
     y: f32,
@@ -17,12 +18,14 @@ impl Position {
 }
 
 #[derive(Debug)]
+#[repr(C)]
 pub struct PlayerState {
     pos: Position,
     id: u64,
 }
 
 #[derive(Debug)]
+#[repr(C)]
 pub struct GameState {
     players: Vec<PlayerState>,
 }

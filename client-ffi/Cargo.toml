@@ -1,0 +1,11 @@
+[package]
+name = "client-ffi"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+client = { version = "0.1.0", path = "../client" }
+shared = { version = "0.1.0", path = "../shared" }

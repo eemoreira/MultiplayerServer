@@ -59,7 +59,6 @@ impl Client {
         let msg = shared::ClientMessage::Leave();
         let mut buf: Vec<u8> = Vec::new();
         msg.serialize(&mut buf);
-        println!("leaving msg = {}", buf[0]);
         self.socket.send_to(&buf, self.server_addr)?;
         Ok(())
     }
