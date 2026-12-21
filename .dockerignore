@@ -1,0 +1,15 @@
+# Keep the build context small: this is what `COPY . .` sends to Docker.
+target/
+.git/
+
+# Local C++ build outputs
+client-ffi/client
+client-ffi/grid_game
+
+# Docker files themselves don't need to be inside the image
+Dockerfile
+compose.yaml
+.dockerignore
+
+# Secrets (playit agent key)
+.env

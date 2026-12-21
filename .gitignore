@@ -1,3 +1,6 @@
 /target
 client-ffi/client
 client-ffi/grid_game
+
+# Secrets (playit agent key for docker compose)
+.env

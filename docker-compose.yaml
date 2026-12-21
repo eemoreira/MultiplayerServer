@@ -1,0 +1,60 @@
+# Start:   docker compose up -d --build
+# Logs:    docker compose logs -f server      (or: playit)
+# Stop:    docker compose down
+#
+# Players reach the server through a playit.gg tunnel, so no port is opened
+# on your router or published on the Mac. Setup:
+#   1. Create a playit.gg account and generate a Docker agent secret key.
+#   2. Put it in a file named .env next to this file:   PLAYIT_SECRET=...
+#      (.env is git-ignored; never commit it.)
+#   3. In the playit dashboard, create a UDP tunnel whose local address /
+#      origin is   server:9999   (the Compose service name below, not
+#      127.0.0.1: inside the playit container 127.0.0.1 is playit itself).
+#   4. Players connect to the public address the dashboard shows.
+
+services:
+  server:
+    build: .
+    image: multiplayer-server
+    restart: unless-stopped
+
+    # Runs a tiny init process as PID 1. Without it, `docker stop` signals
+    # would be ignored by the server (PID 1 gets no default signal handlers
+    # on Linux), and every stop would wait 10s and then kill it.
+    init: true
+
+    environment:
+      SERVER_BIND_ADDR: "0.0.0.0:9999"
+
+    # No `ports:` needed: the playit agent reaches the server over the
+    # Compose network. Uncomment to also connect directly from this Mac
+    # (127.0.0.1:9999) while testing, without going through playit.
+    # ports:
+    #   - "9999:9999/udp"   # /udp is required, Docker defaults to TCP
+
+    # The server logs every heartbeat, so cap the log size.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  playit:
+    image: ghcr.io/playit-cloud/playit-agent:latest
+    restart: unless-stopped
+    environment:
+      # Read from .env; Compose fails with a clear message if it's missing.
+      SECRET_KEY: ${PLAYIT_SECRET}
+    volumes:
+      # Agent state (and certificates for HTTPS tunnels, unused here).
+      - playit-data:/var/lib/playit
+    depends_on:
+      - server
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  playit-data:
