@@ -6,6 +6,9 @@ edition = "2024"
 [lib]
 crate-type = ["cdylib"]
 
+[build-dependencies]
+cbindgen = "0.29.4"
+
 [dependencies]
 client = { version = "0.1.0", path = "../client" }
 shared = { version = "0.1.0", path = "../shared" }

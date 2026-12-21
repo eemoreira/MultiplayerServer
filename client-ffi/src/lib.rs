@@ -107,6 +107,16 @@ pub extern "C" fn client_set_state(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn client_state_size(ptr: *mut Client, size: *mut usize) -> Status {
+    if ptr.is_null() {
+        return Status::NullPtr;
+    }
+    let client = unsafe { &*ptr };
+    unsafe { size.write(client.read_state().players().len()) }
+    Status::Ok
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn client_read_state(
     ptr: *mut Client,
     players_ptr: *mut PlayerState,

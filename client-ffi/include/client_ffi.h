@@ -37,6 +37,8 @@ Status client_update_position(Client *ptr, Position pos);
 
 Status client_set_state(Client *ptr, PlayerState *players_ptr, uintptr_t players_cnt);
 
+Status client_state_size(Client *ptr, uintptr_t *size);
+
 Status client_read_state(Client *ptr,
                          PlayerState *players_ptr,
                          uintptr_t size,

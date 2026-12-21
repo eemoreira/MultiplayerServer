@@ -17,7 +17,7 @@
 // you move, the server's (slightly older) copy of us may show for a frame
 // as a trailing character. A `client_id` function would fix that.
 
-#include "client_ffi.h"
+#include "../include/client_ffi.h"
 
 #include <chrono>
 #include <cmath>
@@ -146,10 +146,16 @@ char label_for(uint64_t id) { return static_cast<char>('0' + id % 10); }
 // Error when the buffer is too small (without telling us the needed size),
 // so we grow it and retry a few times.
 Status read_players(Client *client, std::vector<PlayerState> &players) {
-    if (players.empty()) players.resize(16);
-    for (int attempt = 0; attempt < 5; ++attempt) {
-        uintptr_t written = 0;
-        Status s = client_read_state(client, players.data(), players.size(), &written);
+    Status s = Status::Ok;
+    uintptr_t size = 0;
+    s = client_state_size(client, &size);
+    if (s != Status::Ok) {
+        return s;
+    }
+    players.resize(size);
+    uintptr_t written = 0;
+    for (int att = 0; att < 5; att++) {
+        s = client_read_state(client, players.data(), players.size(), &written);
         if (s == Status::Ok) {
             players.resize(written);
             return Status::Ok;
