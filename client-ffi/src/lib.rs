@@ -16,7 +16,7 @@ pub extern "C" fn new_client(
     secs: u64,
     out: *mut *mut Client,
 ) -> Status {
-    if addr.is_null() {
+    if addr.is_null() || out.is_null() {
         return Status::NullPtr;
     }
     let address = unsafe { std::slice::from_raw_parts(addr, addr_size) };
@@ -66,7 +66,7 @@ pub extern "C" fn client_leave(ptr: *mut Client) -> Status {
     if ptr.is_null() {
         return Status::NullPtr;
     }
-    let client = unsafe { &mut *ptr };
+    let client = unsafe { &*ptr };
     match client.leave() {
         Err(e) => {
             println!("error on leave {}", e);
@@ -81,7 +81,7 @@ pub extern "C" fn client_update_position(ptr: *mut Client, pos: Position) -> Sta
     if ptr.is_null() {
         return Status::NullPtr;
     }
-    let client = unsafe { &mut *ptr };
+    let client = unsafe { &*ptr };
     match client.update_position(pos) {
         Err(e) => {
             println!("error on update position {}", e);
@@ -97,12 +97,12 @@ pub extern "C" fn client_set_state(
     players_ptr: *mut PlayerState,
     players_cnt: usize,
 ) -> Status {
-    if ptr.is_null() {
+    if ptr.is_null() || players_ptr.is_null() {
         return Status::NullPtr;
     }
     let client = unsafe { &mut *ptr };
-    let players = unsafe { Vec::from_raw_parts(players_ptr, players_cnt, players_cnt) };
-    client.set_state(GameState::new(players));
+    let players = unsafe { std::slice::from_raw_parts(players_ptr, players_cnt) };
+    client.set_state(GameState::new(players.to_vec()));
     Status::Ok
 }
 
@@ -113,10 +113,10 @@ pub extern "C" fn client_read_state(
     size: usize,
     players_written: *mut usize,
 ) -> Status {
-    if ptr.is_null() {
+    if ptr.is_null() || players_ptr.is_null() || players_written.is_null() {
         return Status::NullPtr;
     }
-    let client = unsafe { &mut *ptr };
+    let client = unsafe { &*ptr };
     let state = client.read_state();
     let state_size = state.players().len();
     if state_size > size {

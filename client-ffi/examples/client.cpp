@@ -1,4 +1,5 @@
 #include "../include/client_ffi.h"
+#include <vector>
 
 int main() {
     const unsigned char *addr = reinterpret_cast<const unsigned char *>("0.0.0.0:0");
@@ -24,13 +25,12 @@ int main() {
 
     client_poll(client);
     
-    PlayerState *players = (PlayerState*)malloc(10 * sizeof(PlayerState));
     uint32_t size = 10;
+    std::vector<PlayerState> players(size);
     uintptr_t players_written = 0;
-    status = client_read_state(client, players, size, &players_written);
+    status = client_read_state(client, players.data(), size, &players_written);
     if (status != Status::Ok) {
         printf("Failed to set state\n");
-        free(players);
         client_leave(client);
         free_client(client);
         return 1;

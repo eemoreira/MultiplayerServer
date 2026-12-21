@@ -152,7 +152,7 @@ impl Server {
         next_tick: time::Instant,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let msgs = self.receive(next_tick);
-        let _ = self.clients.extract_if(|_, info| Self::timed_out(info));
+        self.clients.retain(|_, info| !Self::timed_out(info));
 
         for outgoing in msgs {
             match outgoing {
