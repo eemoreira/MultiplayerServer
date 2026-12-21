@@ -73,7 +73,7 @@ fn sample_players() -> Vec<PlayerState> {
     vec![
         PlayerState::new(Position::new(0.0, 0.0, 0.0), 0),
         PlayerState::new(Position::new(1.5, -2.25, 1000.125), 42),
-        PlayerState::new(Position::new(f32::MAX, f32::MIN, -0.0), u32::MAX),
+        PlayerState::new(Position::new(f32::MAX, f32::MIN, -0.0), u64::MAX),
     ]
 }
 
@@ -114,11 +114,13 @@ fn golden_update_position_is_13_bytes() {
 }
 
 #[test]
-fn golden_hello_is_5_bytes_little_endian() {
-    // id = 0x04030201 -> little endian puts the lowest byte first
+fn golden_hello_is_9_bytes_little_endian() {
+    // id = 0x0807060504030201 -> little endian puts the lowest byte first
+    let bytes = encode(&ServerMessage::Hello(0x0807_0605_0403_0201));
+    assert_eq!(bytes.len(), 9);
     assert_eq!(
-        encode(&ServerMessage::Hello(0x0403_0201)),
-        vec![0, 0x01, 0x02, 0x03, 0x04]
+        bytes,
+        vec![0, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]
     );
 }
 
@@ -133,20 +135,21 @@ fn golden_world_state_with_one_player() {
     let player = PlayerState::new(Position::new(1.0, 2.0, 3.0), 7);
     let msg = ServerMessage::WorldState(GameState::new(vec![player]));
 
-    // tag + count + PlayerState (position 12 bytes, then id 4 bytes)
+    // tag + count + PlayerState (position 12 bytes, then id 8 bytes)
     let mut expected = vec![1, 1];
     expected.extend(position_bytes(1.0, 2.0, 3.0));
-    expected.extend(7u32.to_le_bytes());
+    expected.extend(7u64.to_le_bytes());
 
     let bytes = encode(&msg);
-    assert_eq!(bytes.len(), 2 + 16);
+    assert_eq!(bytes.len(), 2 + 20);
     assert_eq!(bytes, expected);
 }
 
 #[test]
-fn golden_player_state_is_16_bytes() {
+fn golden_player_state_is_20_bytes() {
+    // position (3 x f32 = 12 bytes) + id (u64 = 8 bytes)
     let player = PlayerState::new(Position::new(0.0, 0.0, 0.0), 0);
-    assert_eq!(encode(&player).len(), 16);
+    assert_eq!(encode(&player).len(), 20);
 }
 
 // ---------------------------------------------------------------------------
@@ -160,6 +163,9 @@ fn round_trip_primitives() {
     }
     for v in [0u32, 1, 0xDEAD_BEEF, u32::MAX] {
         assert_eq!(decode_all::<u32>(&encode(&v)), v);
+    }
+    for v in [0u64, 1, 0xDEAD_BEEF_CAFE_F00D, u64::MAX] {
+        assert_eq!(decode_all::<u64>(&encode(&v)), v);
     }
     for v in [0.0f32, -0.0, 1.5, -3.25, f32::MIN, f32::MAX, f32::EPSILON] {
         assert_eq!(decode_all::<f32>(&encode(&v)).to_bits(), v.to_bits());
@@ -200,7 +206,7 @@ fn round_trip_update_position() {
 
 #[test]
 fn round_trip_hello() {
-    for id in [0u32, 1, 12345, u32::MAX] {
+    for id in [0u64, 1, 12345, u64::MAX] {
         match decode_all::<ServerMessage>(&encode(&ServerMessage::Hello(id))) {
             ServerMessage::Hello(got) => assert_eq!(got, id),
             _ => panic!("decoded into the wrong variant"),
@@ -229,11 +235,11 @@ fn round_trip_world_state() {
 #[test]
 fn round_trip_world_state_with_max_count() {
     // the count is a u8, so 255 players is the largest valid WorldState
-    let players: Vec<PlayerState> = (0..255u32)
+    let players: Vec<PlayerState> = (0..255u64)
         .map(|i| PlayerState::new(Position::new(i as f32, 0.0, 0.0), i))
         .collect();
     let bytes = encode(&GameState::new(players));
-    assert_eq!(bytes.len(), 1 + 255 * 16);
+    assert_eq!(bytes.len(), 1 + 255 * 20);
 
     let decoded = decode_all::<GameState>(&bytes);
     assert_eq!(decoded.players().len(), 255);
