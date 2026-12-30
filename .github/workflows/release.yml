@@ -1,0 +1,124 @@
+# Builds sphere-game for Windows, macOS and Linux and attaches the files to a
+# GitHub Release.
+#
+# Publish a release:
+#   git tag v0.1.0
+#   git push origin v0.1.0
+# Then watch the Actions tab; the files appear on the Releases page.
+#
+# Test without releasing: Actions tab -> "Release" -> "Run workflow". The
+# builds are then only uploaded as workflow artifacts (downloadable from the
+# run's page), no release is created.
+#
+# Server address baked into the binary: set a repository variable named
+# SERVER_ADDRESS (Settings -> Secrets and variables -> Actions -> Variables),
+# e.g. something.ply.gg:12345. The build exports it as the SERVER_ADDRESS
+# environment variable, so `option_env!("SERVER_ADDRESS")` in the code sees it
+# at compile time. If the variable isn't set, nothing is exported and
+# option_env! returns None.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# Creating a release and uploading files to it needs write access.
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # Keep building the other platforms if one fails.
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bin: sphere-game.exe
+            # Link the C runtime into the .exe, so players don't need the
+            # Visual C++ redistributable installed.
+            rustflags: -C target-feature=+crt-static
+          - name: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            bin: sphere-game
+          - name: macos-x86_64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            bin: sphere-game
+          - name: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            bin: sphere-game
+
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install Linux dependencies (for macroquad)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build
+        shell: bash
+        env:
+          REPO_SERVER_ADDRESS: ${{ vars.SERVER_ADDRESS }}
+        run: |
+          # Only export SERVER_ADDRESS when the repository variable is set.
+          # An empty value would make option_env! return Some("") instead of None.
+          if [ -n "$REPO_SERVER_ADDRESS" ]; then
+            export SERVER_ADDRESS="$REPO_SERVER_ADDRESS"
+            echo "Building with a built-in server address"
+          else
+            echo "SERVER_ADDRESS repository variable not set; building without a built-in address"
+          fi
+          cargo build --release --locked -p sphere-game --target ${{ matrix.target }}
+
+      - name: Package
+        id: package
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME//\//-}"   # tag name, or branch name for manual runs
+          dir="sphere-game-${version}-${{ matrix.name }}"
+          mkdir -p "dist/$dir"
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/$dir/"
+          cp README.md "dist/$dir/"
+          cd dist
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a "$dir.zip" "$dir" > /dev/null
+            echo "file=dist/$dir.zip" >> "$GITHUB_OUTPUT"
+          else
+            # tar keeps the executable bit, zip often loses it on macOS/Linux
+            tar -czf "$dir.tar.gz" "$dir"
+            echo "file=dist/$dir.tar.gz" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sphere-game-${{ matrix.name }}
+          path: ${{ steps.package.outputs.file }}
+
+      - name: Attach to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.package.outputs.file }}
