@@ -65,15 +65,53 @@ fn assert_same_position(a: Position, b: Position) {
     );
 }
 
+/// Compares every field of two players; floats bit-for-bit (see above).
+fn assert_same_player(got: &PlayerState, want: &PlayerState) {
+    assert_eq!(got.id(), want.id(), "id differs");
+    assert_same_position(got.pos(), want.pos());
+    assert_eq!(
+        got.yaw().to_bits(),
+        want.yaw().to_bits(),
+        "yaw differs: {} vs {}",
+        got.yaw(),
+        want.yaw()
+    );
+    assert_eq!(
+        got.pitch().to_bits(),
+        want.pitch().to_bits(),
+        "pitch differs: {} vs {}",
+        got.pitch(),
+        want.pitch()
+    );
+    assert_eq!(got.model_id(), want.model_id(), "model_id differs");
+}
+
 fn position_bytes(x: f32, y: f32, z: f32) -> Vec<u8> {
     [x.to_le_bytes(), y.to_le_bytes(), z.to_le_bytes()].concat()
 }
 
+/// Size of one encoded PlayerState:
+/// position (3 x f32 = 12) + yaw (f32 = 4) + pitch (f32 = 4) + id (u64 = 8) + model_id (u8 = 1)
+const PLAYER_STATE_BYTES: usize = 12 + 4 + 4 + 8 + 1;
+
+/// A player with every field at its default except the id.
+fn player(id: u64) -> PlayerState {
+    PlayerState::new(Position::new(0.0, 0.0, 0.0), 0.0, 0.0, id, 0)
+}
+
 fn sample_players() -> Vec<PlayerState> {
     vec![
-        PlayerState::new(Position::new(0.0, 0.0, 0.0), 0),
-        PlayerState::new(Position::new(1.5, -2.25, 1000.125), 42),
-        PlayerState::new(Position::new(f32::MAX, f32::MIN, -0.0), u64::MAX),
+        PlayerState::new(Position::new(0.0, 0.0, 0.0), 0.0, 0.0, 0, 0),
+        // typical values, matching the engine's camera (yaw -90, pitch in [-89, 89])
+        PlayerState::new(Position::new(1.5, -2.25, 1000.125), -90.0, 45.5, 42, 3),
+        // edge values for every field
+        PlayerState::new(
+            Position::new(f32::MAX, f32::MIN, -0.0),
+            359.999,
+            -89.0,
+            u64::MAX,
+            u8::MAX,
+        ),
     ]
 }
 
@@ -114,6 +152,27 @@ fn golden_update_position_is_13_bytes() {
 }
 
 #[test]
+fn golden_transform_position_is_21_bytes() {
+    let msg = ClientMessage::TransformPosition(Position::new(1.0, -2.5, 0.0), -90.0, 30.0);
+
+    let mut expected = vec![4];
+    expected.extend(position_bytes(1.0, -2.5, 0.0));
+    expected.extend((-90.0f32).to_le_bytes()); // yaw
+    expected.extend(30.0f32.to_le_bytes()); // pitch
+
+    let bytes = encode(&msg);
+    assert_eq!(bytes.len(), 21);
+    assert_eq!(bytes, expected);
+}
+
+#[test]
+fn golden_set_model_is_2_bytes() {
+    assert_eq!(encode(&ClientMessage::SetModel(0)), vec![5, 0]);
+    assert_eq!(encode(&ClientMessage::SetModel(7)), vec![5, 7]);
+    assert_eq!(encode(&ClientMessage::SetModel(u8::MAX)), vec![5, 255]);
+}
+
+#[test]
 fn golden_hello_is_9_bytes_little_endian() {
     // id = 0x0807060504030201 -> little endian puts the lowest byte first
     let bytes = encode(&ServerMessage::Hello(0x0807_0605_0403_0201));
@@ -132,24 +191,41 @@ fn golden_empty_world_state() {
 
 #[test]
 fn golden_world_state_with_one_player() {
-    let player = PlayerState::new(Position::new(1.0, 2.0, 3.0), 7);
+    let player = PlayerState::new(Position::new(1.0, 2.0, 3.0), -90.0, 12.5, 7, 4);
     let msg = ServerMessage::WorldState(GameState::new(vec![player]));
 
-    // tag + count + PlayerState (position 12 bytes, then id 8 bytes)
+    // tag + count + PlayerState (position, yaw, pitch, id, model_id)
     let mut expected = vec![1, 1];
     expected.extend(position_bytes(1.0, 2.0, 3.0));
+    expected.extend((-90.0f32).to_le_bytes());
+    expected.extend(12.5f32.to_le_bytes());
     expected.extend(7u64.to_le_bytes());
+    expected.push(4);
 
     let bytes = encode(&msg);
-    assert_eq!(bytes.len(), 2 + 20);
+    assert_eq!(bytes.len(), 2 + PLAYER_STATE_BYTES);
     assert_eq!(bytes, expected);
 }
 
 #[test]
-fn golden_player_state_is_20_bytes() {
-    // position (3 x f32 = 12 bytes) + id (u64 = 8 bytes)
-    let player = PlayerState::new(Position::new(0.0, 0.0, 0.0), 0);
-    assert_eq!(encode(&player).len(), 20);
+fn golden_player_state_is_29_bytes() {
+    assert_eq!(PLAYER_STATE_BYTES, 29);
+    assert_eq!(encode(&player(0)).len(), PLAYER_STATE_BYTES);
+}
+
+#[test]
+fn golden_player_state_field_order() {
+    // Every field gets a different value, so swapping any two fields in
+    // serialize (e.g. yaw and pitch) changes the bytes and fails this test.
+    let player = PlayerState::new(Position::new(1.0, 2.0, 3.0), 4.0, 5.0, 6, 7);
+
+    let mut expected = position_bytes(1.0, 2.0, 3.0);
+    expected.extend(4.0f32.to_le_bytes()); // yaw
+    expected.extend(5.0f32.to_le_bytes()); // pitch
+    expected.extend(6u64.to_le_bytes()); // id
+    expected.push(7); // model_id
+
+    assert_eq!(encode(&player), expected);
 }
 
 // ---------------------------------------------------------------------------
@@ -205,6 +281,36 @@ fn round_trip_update_position() {
 }
 
 #[test]
+fn round_trip_transform_position() {
+    let cases = [
+        (Position::new(0.0, 0.0, 0.0), 0.0f32, 0.0f32),
+        (Position::new(1.2, 3.1, -0.4), -90.0, 45.5),
+        (Position::new(-0.0, f32::MAX, f32::MIN_POSITIVE), 359.999, -89.0),
+    ];
+    for (pos, yaw, pitch) in cases {
+        let bytes = encode(&ClientMessage::TransformPosition(pos, yaw, pitch));
+        match decode_all::<ClientMessage>(&bytes) {
+            ClientMessage::TransformPosition(got_pos, got_yaw, got_pitch) => {
+                assert_same_position(got_pos, pos);
+                assert_eq!(got_yaw.to_bits(), yaw.to_bits(), "yaw differs");
+                assert_eq!(got_pitch.to_bits(), pitch.to_bits(), "pitch differs");
+            }
+            _ => panic!("decoded into the wrong variant"),
+        }
+    }
+}
+
+#[test]
+fn round_trip_set_model() {
+    for model_id in [0u8, 1, 42, u8::MAX] {
+        match decode_all::<ClientMessage>(&encode(&ClientMessage::SetModel(model_id))) {
+            ClientMessage::SetModel(got) => assert_eq!(got, model_id),
+            _ => panic!("decoded into the wrong variant"),
+        }
+    }
+}
+
+#[test]
 fn round_trip_hello() {
     for id in [0u64, 1, 12345, u64::MAX] {
         match decode_all::<ServerMessage>(&encode(&ServerMessage::Hello(id))) {
@@ -224,8 +330,7 @@ fn round_trip_world_state() {
             let decoded = state.players();
             assert_eq!(decoded.len(), original.len());
             for (got, want) in decoded.iter().zip(&original) {
-                assert_eq!(got.id(), want.id());
-                assert_same_position(got.pos(), want.pos());
+                assert_same_player(got, want);
             }
         }
         _ => panic!("decoded into the wrong variant"),
@@ -236,14 +341,34 @@ fn round_trip_world_state() {
 fn round_trip_world_state_with_max_count() {
     // the count is a u8, so 255 players is the largest valid WorldState
     let players: Vec<PlayerState> = (0..255u64)
-        .map(|i| PlayerState::new(Position::new(i as f32, 0.0, 0.0), i))
+        .map(|i| {
+            PlayerState::new(
+                Position::new(i as f32, 0.0, 0.0),
+                i as f32,
+                -(i as f32),
+                i,
+                i as u8,
+            )
+        })
         .collect();
     let bytes = encode(&GameState::new(players));
-    assert_eq!(bytes.len(), 1 + 255 * 20);
+    assert_eq!(bytes.len(), 1 + 255 * PLAYER_STATE_BYTES);
 
     let decoded = decode_all::<GameState>(&bytes);
     assert_eq!(decoded.players().len(), 255);
-    assert_eq!(decoded.players()[254].id(), 254);
+    let last = &decoded.players()[254];
+    assert_eq!(last.id(), 254);
+    assert_eq!(last.yaw(), 254.0);
+    assert_eq!(last.pitch(), -254.0);
+    assert_eq!(last.model_id(), 254);
+}
+
+#[test]
+fn round_trip_single_player_state() {
+    for want in sample_players() {
+        let got = decode_all::<PlayerState>(&encode(&want));
+        assert_same_player(&got, &want);
+    }
 }
 
 #[test]
@@ -272,7 +397,17 @@ fn empty_buffer_is_an_error() {
 
 #[test]
 fn unknown_client_tags_are_errors() {
-    for tag in 4..=u8::MAX {
+    // Pad with enough zero bytes for the biggest message (TransformPosition,
+    // 20 bytes of payload), so a rejection can only mean "unknown tag" and
+    // not "payload too short".
+    for tag in 6..=u8::MAX {
+        let mut bytes = vec![tag];
+        bytes.extend([0u8; 20]);
+        let (result, _) = decode::<ClientMessage>(&bytes);
+        assert!(result.is_err(), "tag {tag} should be rejected");
+    }
+    // the bare tag on its own too
+    for tag in 6..=u8::MAX {
         let (result, _) = decode::<ClientMessage>(&[tag]);
         assert!(result.is_err(), "tag {tag} should be rejected");
     }
@@ -301,6 +436,25 @@ fn every_truncation_of_update_position_is_an_error() {
 }
 
 #[test]
+fn every_truncation_of_transform_position_is_an_error() {
+    let msg = ClientMessage::TransformPosition(Position::new(1.0, 2.0, 3.0), 4.0, 5.0);
+    let bytes = encode(&msg);
+    for len in 1..bytes.len() {
+        let (result, _) = decode::<ClientMessage>(&bytes[..len]);
+        assert!(
+            result.is_err(),
+            "{len} of {} bytes should be rejected",
+            bytes.len()
+        );
+    }
+}
+
+#[test]
+fn set_model_without_payload_is_an_error() {
+    assert!(decode::<ClientMessage>(&[5]).0.is_err());
+}
+
+#[test]
 fn every_truncation_of_hello_is_an_error() {
     let bytes = encode(&ServerMessage::Hello(99));
     for len in 1..bytes.len() {
@@ -324,7 +478,14 @@ fn every_truncation_of_world_state_is_an_error() {
 fn world_state_count_larger_than_data_is_an_error() {
     // says 3 players, but only contains 1
     let mut bytes = vec![3];
-    bytes.extend(encode(&PlayerState::new(Position::new(0.0, 0.0, 0.0), 1)));
+    bytes.extend(encode(&player(1)));
+    assert!(decode::<GameState>(&bytes).0.is_err());
+
+    // says 2 players, but the second one is missing its last byte (model_id)
+    let mut bytes = vec![2];
+    bytes.extend(encode(&player(1)));
+    bytes.extend(encode(&player(2)));
+    bytes.pop();
     assert!(decode::<GameState>(&bytes).0.is_err());
 
     // says 255 players, contains none
@@ -411,7 +572,15 @@ fn client_tag_enum_matches_wire_values() {
         ClientMessageType::n(3),
         Some(ClientMessageType::UpdatePosition)
     ));
-    assert!(ClientMessageType::n(4).is_none());
+    assert!(matches!(
+        ClientMessageType::n(4),
+        Some(ClientMessageType::TransformPosition)
+    ));
+    assert!(matches!(
+        ClientMessageType::n(5),
+        Some(ClientMessageType::SetModel)
+    ));
+    assert!(ClientMessageType::n(6).is_none());
 }
 
 #[test]

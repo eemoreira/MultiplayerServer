@@ -34,6 +34,27 @@ impl Client {
         self.state = state;
     }
 
+    pub fn set_model_id(&mut self, model_id: u8) -> std::io::Result<()> {
+        let msg = shared::ClientMessage::SetModel(model_id);
+        let mut buf: Vec<u8> = Vec::new();
+        msg.serialize(&mut buf);
+        self.socket.send_to(&buf, self.server_addr)?;
+        Ok(())
+    }
+
+    pub fn transform_position(
+        &mut self,
+        pos: shared::Position,
+        yaw: f32,
+        pitch: f32,
+    ) -> std::io::Result<()> {
+        let msg = shared::ClientMessage::TransformPosition(pos, yaw, pitch);
+        let mut buf: Vec<u8> = Vec::new();
+        msg.serialize(&mut buf);
+        self.socket.send_to(&buf, self.server_addr)?;
+        Ok(())
+    }
+
     pub fn join(&mut self) -> std::io::Result<()> {
         let msg = shared::ClientMessage::Join();
         let mut buf: Vec<u8> = Vec::new();

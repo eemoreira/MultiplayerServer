@@ -1,22 +1,24 @@
-use shared::{ClientMessage, Position, Serializable};
+use shared::{ClientMessage, PlayerState, Position, Serializable};
 use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
 use std::time;
 
 const TICK_TIME: time::Duration = time::Duration::from_millis(50);
+const MAX_YAW: f32 = 89.0;
+const MIN_YAW: f32 = -89.0;
+const MAX_PITCH: f32 = 89.0;
+const MIN_PITCH: f32 = -89.0;
 
 struct ClientInfo {
     last_seen: time::Instant,
-    current_position: Position,
-    id: u64,
+    current_state: PlayerState,
 }
 
 impl ClientInfo {
     pub fn new(last_seen: time::Instant, id: u64) -> Self {
         ClientInfo {
             last_seen,
-            id,
-            current_position: Position::new(0.0, 0.0, 0.0),
+            current_state: PlayerState::new(Position::new(0.0, 0.0, 0.0), 0.0, 0.0, id, 0),
         }
     }
 }
@@ -177,6 +179,10 @@ impl Server {
             ClientMessage::Leave() => self.on_leave(client_addr),
             ClientMessage::HeartBeat() => self.on_heartbeat(client_addr),
             ClientMessage::UpdatePosition(pos) => self.on_update_position(client_addr, pos),
+            ClientMessage::TransformPosition(pos, yaw, pitch) => {
+                self.on_transform_position(client_addr, pos, yaw, pitch)
+            }
+            ClientMessage::SetModel(model_id) => self.on_set_model(client_addr, model_id),
         }
     }
 
@@ -189,7 +195,7 @@ impl Server {
         });
 
         Some(OutgoingMsg {
-            msg: shared::ServerMessage::Hello(client_info.id),
+            msg: shared::ServerMessage::Hello(client_info.current_state.id()),
             destination: OutgoingDestination::Single(addr),
         })
     }
@@ -223,15 +229,59 @@ impl Server {
             println!(
                 "moving the client {} with id {} from old position ({}, {}, {}) to new position = ({}, {}, {})",
                 addr,
-                info.id,
-                info.current_position.x(),
-                info.current_position.y(),
-                info.current_position.z(),
+                info.current_state.id(),
+                info.current_state.pos().x(),
+                info.current_state.pos().y(),
+                info.current_state.pos().z(),
                 pos.x(),
                 pos.y(),
                 pos.z()
             );
-            info.current_position = pos;
+            info.current_state.set_pos(pos);
+        }
+        None
+    }
+
+    fn on_transform_position(
+        &mut self,
+        addr: SocketAddr,
+        pos: shared::Position,
+        yaw: f32,
+        pitch: f32,
+    ) -> Option<OutgoingMsg> {
+        if let Some(info) = self.clients.get_mut(&addr)
+            && pos.is_valid()
+            && shared::is_f32_valid(yaw)
+            && shared::is_f32_valid(pitch)
+        {
+            let yaw = f32::clamp(yaw, MIN_YAW, MAX_YAW);
+            let pitch = f32::clamp(pitch, MIN_PITCH, MAX_PITCH);
+            println!(
+                "transforming the client {} with id {} from old position ({}, {}, {}) yaw ({}) and pitch ({})
+                to new position = ({}, {}, {}) yaw ({}) and pitch ({})",
+                addr,
+                info.current_state.id(),
+                info.current_state.pos().x(),
+                info.current_state.pos().y(),
+                info.current_state.pos().z(),
+                info.current_state.yaw(),
+                info.current_state.pitch(),
+                pos.x(),
+                pos.y(),
+                pos.z(),
+                yaw,
+                pitch,
+            );
+            info.current_state.set_pos(pos);
+            info.current_state.set_yaw(yaw);
+            info.current_state.set_pitch(pitch);
+        }
+        None
+    }
+
+    fn on_set_model(&mut self, addr: SocketAddr, model_id: u8) -> Option<OutgoingMsg> {
+        if let Some(info) = self.clients.get_mut(&addr) {
+            info.current_state.set_model_id(model_id);
         }
         None
     }
@@ -240,7 +290,7 @@ impl Server {
         let players: Vec<shared::PlayerState> = self
             .clients
             .iter()
-            .map(|(_, info)| shared::PlayerState::new(info.current_position, info.id))
+            .map(|(_, info)| info.current_state.clone())
             .collect();
 
         Some(OutgoingMsg {

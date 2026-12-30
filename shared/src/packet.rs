@@ -3,17 +3,22 @@
 // no bitpacking yet!
 //
 // ClientMessage
-// ┌────────────────┬─────────────────────────────────────────────────────────────┐
-// │    Variant     │                       Bytes                                 │
-// ├────────────────┼─────────────────────────────────────────────────────────────┤
-// │ Join           │ [0]: 1 byte                                                 │
-// ├────────────────┼─────────────────────────────────────────────────────────────┤
-// │ Leave          │ [1]: 1 byte                                                 │
-// ├────────────────┼─────────────────────────────────────────────────────────────│
-// │ HeartBeat      │ [2]: 1 byte                                                 │
-// ├────────────────┼─────────────────────────────────────────────────────────────┤
-// │ UpdatePosition │ ([3], 1 byte) + x (f32, 4 bytes) + y (4) + z (4) = 13 bytes │
-// └────────────────┴─────────────────────────────────────────────────────────────┘
+// ┌─────────────────────┬─────────────────────────────────────────────────────────────┐
+// │    Variant          │                       Bytes                                 │
+// ├─────────────────────┼─────────────────────────────────────────────────────────────┤
+// │ Join                │ [0]: 1 byte                                                 │
+// ├─────────────────────┼─────────────────────────────────────────────────────────────┤
+// │ Leave               │ [1]: 1 byte                                                 │
+// ├─────────────────────┼─────────────────────────────────────────────────────────────┤
+// │ HeartBeat           │ [2]: 1 byte                                                 │
+// ├─────────────────────┼─────────────────────────────────────────────────────────────┤
+// │ UpdatePosition      │ ([3], 1 byte) + x (f32, 4 bytes) + y (4) + z (4) = 13 bytes │
+// ├─────────────────────┼─────────────────────────────────────────────────────────────┤
+// │ TransformPosition   │ ([4], 1 byte) + x (f32, 4 bytes) + y (4) + z (4)            │
+// │                     │   + yaw (f32, 4 bytes) + pitch (f32, 4 bytes) = 21 bytes    │
+// ├─────────────────────┼─────────────────────────────────────────────────────────────┤
+// │ SetModel            │ ([5], 1 byte) + model_id (u8, 1 byte) = 2 bytes             │
+// └─────────────────────┴─────────────────────────────────────────────────────────────┘
 //
 // ServerMessage
 //
@@ -22,7 +27,7 @@
 // ├────────────┼────────────────────────────────────────────────────┤
 // │ Hello      │ [0] + id (u64, 8 bytes) = 9 bytes                  │
 // ├────────────┼────────────────────────────────────────────────────┤
-// │ WorldState │ [1] + count (u8) + count × (PlayerState (16 bytes) │
+// │ WorldState │ [1] + count (u8) + count × PLAYER_STATE_SIZE       │
 // └────────────┴────────────────────────────────────────────────────┘
 
 use crate::ClientMessage;
@@ -34,6 +39,8 @@ use crate::ServerMessage;
 use crate::ServerMessageType;
 
 use std::io::Read;
+
+const PLAYER_STATE_SIZE: usize = 29;
 
 pub trait Serializable {
     fn serialize(&self, bytes: &mut Vec<u8>);
@@ -107,12 +114,18 @@ impl Serializable for Position {
 impl Serializable for PlayerState {
     fn serialize(&self, bytes: &mut Vec<u8>) {
         self.pos().serialize(bytes);
+        self.yaw().serialize(bytes);
+        self.pitch().serialize(bytes);
         self.id().serialize(bytes);
+        self.model_id().serialize(bytes);
     }
     fn deserialize(bytes: &mut &[u8]) -> std::io::Result<PlayerState> {
         let pos = Position::deserialize(bytes)?;
+        let yaw = f32::deserialize(bytes)?;
+        let pitch = f32::deserialize(bytes)?;
         let id = u64::deserialize(bytes)?;
-        Ok(PlayerState::new(pos, id))
+        let model_id = u8::deserialize(bytes)?;
+        Ok(PlayerState::new(pos, yaw, pitch, id, model_id))
     }
 }
 
@@ -127,7 +140,7 @@ impl Serializable for GameState {
     fn deserialize(bytes: &mut &[u8]) -> std::io::Result<GameState> {
         let length = u8::deserialize(bytes)?;
 
-        match (length as usize).checked_mul(16) {
+        match (length as usize).checked_mul(PLAYER_STATE_SIZE) {
             Some(bytes_needed) => {
                 let bytes_left = bytes.len();
                 if bytes_needed > bytes_left {
@@ -165,6 +178,16 @@ impl Serializable for ClientMessage {
                 (ClientMessageType::UpdatePosition as u8).serialize(bytes);
                 pos.serialize(bytes);
             }
+            ClientMessage::TransformPosition(pos, yaw, pitch) => {
+                (ClientMessageType::TransformPosition as u8).serialize(bytes);
+                pos.serialize(bytes);
+                yaw.serialize(bytes);
+                pitch.serialize(bytes);
+            }
+            ClientMessage::SetModel(model_id) => {
+                (ClientMessageType::SetModel as u8).serialize(bytes);
+                model_id.serialize(bytes);
+            }
         }
     }
     fn deserialize(bytes: &mut &[u8]) -> std::io::Result<ClientMessage> {
@@ -176,6 +199,16 @@ impl Serializable for ClientMessage {
             Some(ClientMessageType::UpdatePosition) => {
                 let pos = Position::deserialize(bytes)?;
                 Ok(ClientMessage::UpdatePosition(pos))
+            }
+            Some(ClientMessageType::TransformPosition) => {
+                let pos = Position::deserialize(bytes)?;
+                let yaw = f32::deserialize(bytes)?;
+                let pitch = f32::deserialize(bytes)?;
+                Ok(ClientMessage::TransformPosition(pos, yaw, pitch))
+            }
+            Some(ClientMessageType::SetModel) => {
+                let model_id = u8::deserialize(bytes)?;
+                Ok(ClientMessage::SetModel(model_id))
             }
             None => Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,

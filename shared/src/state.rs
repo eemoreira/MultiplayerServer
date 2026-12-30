@@ -1,3 +1,4 @@
+use crate::is_f32_valid;
 use enumn::N;
 
 #[derive(Debug, Clone, Copy)]
@@ -10,10 +11,7 @@ pub struct Position {
 
 impl Position {
     pub fn is_valid(&self) -> bool {
-        Self::is_f32_valid(self.x) && Self::is_f32_valid(self.y) && Self::is_f32_valid(self.z)
-    }
-    fn is_f32_valid(x: f32) -> bool {
-        !x.is_nan() && !x.is_infinite()
+        is_f32_valid(self.x) && is_f32_valid(self.y) && is_f32_valid(self.z)
     }
 }
 
@@ -21,7 +19,10 @@ impl Position {
 #[repr(C)]
 pub struct PlayerState {
     pos: Position,
+    yaw: f32,
+    pitch: f32,
     id: u64,
+    model_id: u8,
 }
 
 #[derive(Debug)]
@@ -46,14 +47,42 @@ impl Position {
 }
 
 impl PlayerState {
-    pub fn new(pos: Position, id: u64) -> PlayerState {
-        PlayerState { pos, id }
+    pub fn new(pos: Position, yaw: f32, pitch: f32, id: u64, model_id: u8) -> PlayerState {
+        PlayerState {
+            pos,
+            yaw,
+            pitch,
+            id,
+            model_id,
+        }
     }
     pub fn pos(&self) -> Position {
         self.pos
     }
     pub fn id(&self) -> u64 {
         self.id
+    }
+    pub fn yaw(&self) -> f32 {
+        self.yaw
+    }
+    pub fn pitch(&self) -> f32 {
+        self.pitch
+    }
+    pub fn model_id(&self) -> u8 {
+        self.model_id
+    }
+
+    pub fn set_pos(&mut self, pos: Position) {
+        self.pos = pos;
+    }
+    pub fn set_yaw(&mut self, yaw: f32) {
+        self.yaw = yaw;
+    }
+    pub fn set_pitch(&mut self, pitch: f32) {
+        self.pitch = pitch;
+    }
+    pub fn set_model_id(&mut self, model_id: u8) {
+        self.model_id = model_id;
     }
 }
 
@@ -71,6 +100,8 @@ pub enum ClientMessage {
     Leave(),
     HeartBeat(),
     UpdatePosition(Position),
+    TransformPosition(Position, f32, f32), // position, yaw, pitch
+    SetModel(u8),
 }
 
 #[repr(u8)]
@@ -80,6 +111,8 @@ pub enum ClientMessageType {
     Leave = 1,
     HeartBeat = 2,
     UpdatePosition = 3,
+    TransformPosition = 4,
+    SetModel = 5,
 }
 
 pub enum ServerMessage {

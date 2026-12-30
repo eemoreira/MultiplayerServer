@@ -27,6 +27,10 @@ pub fn get_server_addr() -> Result<SocketAddr, Box<dyn std::error::Error>> {
     }
 }
 
+pub fn is_f32_valid(x: f32) -> bool {
+    !x.is_nan() && !x.is_infinite()
+}
+
 pub use packet::Serializable;
 pub use state::{
     ClientMessage, ClientMessageType, GameState, PlayerState, Position, ServerMessage,

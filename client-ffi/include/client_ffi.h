@@ -20,7 +20,10 @@ struct Position {
 
 struct PlayerState {
   Position pos;
+  float yaw;
+  float pitch;
   uint64_t id;
+  uint8_t model_id;
 };
 
 extern "C" {
