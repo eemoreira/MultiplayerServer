@@ -19,7 +19,7 @@ mod state;
 
 pub fn get_server_addr() -> Result<SocketAddr, Box<dyn std::error::Error>> {
     let server_addr_name = if let Some(name) = SERVER_ADDRESS {
-        name.to_owned()
+        name.trim().to_owned()
     } else {
         std::env::var("SERVER_BIND_ADDR")?
     };

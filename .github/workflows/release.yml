@@ -82,10 +82,15 @@ jobs:
         env:
           REPO_SERVER_ADDRESS: ${{ vars.SERVER_ADDRESS }}
         run: |
+          # Remove all whitespace: a value pasted into the GitHub variable box
+          # can end with a line break (\r\n), which would be baked into the
+          # binary and make "host:port\r\n" fail with "invalid port value".
+          # A server address never contains whitespace, so this is safe.
+          addr="$(printf '%s' "$REPO_SERVER_ADDRESS" | tr -d '[:space:]')"
           # Only export SERVER_ADDRESS when the repository variable is set.
           # An empty value would make option_env! return Some("") instead of None.
-          if [ -n "$REPO_SERVER_ADDRESS" ]; then
-            export SERVER_ADDRESS="$REPO_SERVER_ADDRESS"
+          if [ -n "$addr" ]; then
+            export SERVER_ADDRESS="$addr"
             echo "Building with a built-in server address"
           else
             echo "SERVER_ADDRESS repository variable not set; building without a built-in address"
