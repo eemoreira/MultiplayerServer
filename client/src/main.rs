@@ -61,8 +61,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let address = format!("{}:{}", addr, port);
 
     let timeout = Duration::from_millis(100);
-    let mut client = Client::new(&address, timeout)?;
-    client.simulate()?;
+    let mut _client = Client::new(&address, timeout)?;
+    //client.simulate()?;
     println!("left!");
     Ok(())
 }
