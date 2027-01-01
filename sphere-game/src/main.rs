@@ -15,7 +15,9 @@
 //!
 //! Controls: mouse to look, WASD to move, Space / Q to go up / down,
 //! Shift to sprint, 1-5 to pick a model, V to toggle first / third person,
-//! Tab to release / grab the mouse, Esc or closing the window to leave.
+//! I to toggle interpolation of other players (to compare with raw
+//! snapshots), Tab to release / grab the mouse, Esc or closing the window
+//! to leave.
 
 use client::Client;
 use macroquad::prelude::*;
@@ -27,7 +29,7 @@ const JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Don't send transforms faster than the server ticks (50 ms): anything in
 /// between would be overwritten before the server sends the next WorldState.
-const SEND_INTERVAL: Duration = Duration::from_millis(50);
+const SEND_INTERVAL: Duration = shared::TICK_TIME;
 /// UDP can drop packets, so re-send even when nothing changed.
 const RESEND_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -144,6 +146,7 @@ async fn game_loop(
     show_mouse(false);
     let mut last_mouse: Vec2 = mouse_position().into();
     let mut third_person = false;
+    let mut interpolate = true;
 
     loop {
         if is_quit_requested() || is_key_pressed(KeyCode::Escape) {
@@ -200,6 +203,9 @@ async fn game_loop(
         if is_key_pressed(KeyCode::V) {
             third_person = !third_person;
         }
+        if is_key_pressed(KeyCode::I) {
+            interpolate = !interpolate;
+        }
 
         // ---- input: model selection -------------------------------------
         let model_keys = [
@@ -242,8 +248,8 @@ async fn game_loop(
 
         // ---- draw -------------------------------------------------------
         let camera = make_camera(me, third_person);
-        draw_world(client, my_id, me, &camera, third_person);
-        draw_hud(client, my_id, me, third_person, mouse_grabbed);
+        draw_world(client, my_id, me, &camera, third_person, interpolate);
+        draw_hud(client, my_id, me, third_person, mouse_grabbed, interpolate);
 
         next_frame().await;
     }
@@ -295,8 +301,15 @@ fn model_color(model_id: u8) -> Color {
         .unwrap_or(UNKNOWN_MODEL_COLOR)
 }
 
-fn find_player(client: &Client, id: u64) -> Option<&PlayerState> {
-    client.read_state().players().iter().find(|p| p.id() == id)
+/// The server's latest raw (not interpolated) copy of a player.
+/// `read_state` returns an owned GameState, so this returns an owned player.
+fn find_player(client: &Client, id: u64) -> Option<PlayerState> {
+    client
+        .read_state()
+        .players()
+        .iter()
+        .find(|p| p.id() == id)
+        .cloned()
 }
 
 // --------------------------------------------------------------- drawing ----
@@ -318,7 +331,14 @@ fn make_camera(me: &LocalPlayer, third_person: bool) -> Camera3D {
     }
 }
 
-fn draw_world(client: &Client, my_id: u64, me: &LocalPlayer, camera: &Camera3D, third_person: bool) {
+fn draw_world(
+    client: &Client,
+    my_id: u64,
+    me: &LocalPlayer,
+    camera: &Camera3D,
+    third_person: bool,
+    interpolate: bool,
+) {
     clear_background(Color::from_rgba(20, 22, 30, 255));
     set_camera(camera);
 
@@ -355,8 +375,16 @@ fn draw_world(client: &Client, my_id: u64, me: &LocalPlayer, camera: &Camera3D, 
     draw_line_3d(Vec3::ZERO, vec3(0.0, 3.0, 0.0), GREEN);
     draw_line_3d(Vec3::ZERO, vec3(0.0, 0.0, 3.0), BLUE);
 
-    // Other players, as last reported by the server.
-    for player in client.read_state().players().iter().filter(|p| p.id() != my_id) {
+    // Other players: smoothed between the last two server snapshots, or the
+    // raw latest snapshot (press I to compare). Taken once per frame, so the
+    // spheres and their labels use exactly the same positions.
+    let state = if interpolate {
+        client.get_interpolated_state()
+    } else {
+        client.read_state()
+    };
+    let others: Vec<&PlayerState> = state.players().iter().filter(|p| p.id() != my_id).collect();
+    for player in &others {
         draw_player(to_vec3(player.pos()), player.yaw(), player.pitch(), player.model_id());
     }
 
@@ -369,7 +397,7 @@ fn draw_world(client: &Client, my_id: u64, me: &LocalPlayer, camera: &Camera3D, 
     // Labels need screen coordinates, so draw them after leaving 3D mode.
     let view_proj = camera.matrix();
     set_default_camera();
-    for player in client.read_state().players().iter().filter(|p| p.id() != my_id) {
+    for player in &others {
         let above = to_vec3(player.pos()) + WORLD_UP * (SPHERE_RADIUS + 0.4);
         if let Some(screen) = world_to_screen(view_proj, above) {
             let label = format!("player {}", player.id());
@@ -413,7 +441,14 @@ fn world_to_screen(view_proj: Mat4, point: Vec3) -> Option<Vec2> {
     ))
 }
 
-fn draw_hud(client: &Client, my_id: u64, me: &LocalPlayer, third_person: bool, mouse_grabbed: bool) {
+fn draw_hud(
+    client: &Client,
+    my_id: u64,
+    me: &LocalPlayer,
+    third_person: bool,
+    mouse_grabbed: bool,
+    interpolate: bool,
+) {
     let players = client.read_state().players().len();
     let lines = [
         format!(
@@ -421,13 +456,14 @@ fn draw_hud(client: &Client, my_id: u64, me: &LocalPlayer, third_person: bool, m
             me.model_id
         ),
         format!(
-            "pos ({:.1}, {:.1}, {:.1})   yaw {:.1}   pitch {:.1}   {} fps",
+            "pos ({:.1}, {:.1}, {:.1})   yaw {:.1}   pitch {:.1}   {} fps   interpolation: {} (I)",
             me.pos.x,
             me.pos.y,
             me.pos.z,
             me.yaw,
             me.pitch,
-            get_fps()
+            get_fps(),
+            if interpolate { "on" } else { "off" },
         ),
         format!(
             "mouse: look   WASD: move   Space/Q: up/down   Shift: sprint   V: {}   Tab: {}   Esc: quit",

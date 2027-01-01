@@ -25,7 +25,7 @@ pub struct PlayerState {
     model_id: u8,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 #[repr(C)]
 pub struct GameState {
     players: Vec<PlayerState>,

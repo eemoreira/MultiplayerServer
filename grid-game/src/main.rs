@@ -130,8 +130,8 @@ fn draw(client: &Client, my_id: u64, me: (i32, i32)) {
     }
 
     // Other players, as last reported by the server.
-    let players = client.read_state().players();
-    for player in players.iter().filter(|p| p.id() != my_id) {
+    let state = client.read_state();
+    for player in state.players().iter().filter(|p| p.id() != my_id) {
         let cell = position_to_cell(player.pos());
         draw_player(cell, player.id(), false);
     }
@@ -148,7 +148,7 @@ fn draw(client: &Client, my_id: u64, me: (i32, i32)) {
         HUD_HEIGHT,
         Color::from_rgba(16, 16, 22, 255),
     );
-    let others = players.iter().filter(|p| p.id() != my_id).count();
+    let others = state.players().iter().filter(|p| p.id() != my_id).count();
     draw_text(
         &format!(
             "you: player {my_id} at ({}, {})   other players: {others}",

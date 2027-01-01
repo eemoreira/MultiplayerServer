@@ -3,9 +3,6 @@ use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
 use std::time;
 
-const TICK_TIME: time::Duration = time::Duration::from_millis(50);
-const MAX_YAW: f32 = 89.0;
-const MIN_YAW: f32 = -89.0;
 const MAX_PITCH: f32 = 89.0;
 const MIN_PITCH: f32 = -89.0;
 
@@ -51,13 +48,13 @@ impl Server {
     }
 
     pub fn run(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let mut next_tick = time::Instant::now() + TICK_TIME;
+        let mut next_tick = time::Instant::now() + shared::TICK_TIME;
         loop {
             if let Err(e) = self.process_tick(next_tick) {
                 println!("FATAL ERROR ON SERVER, SHUTTING DOWN: {}", e);
                 return Err(e);
             }
-            next_tick += TICK_TIME;
+            next_tick += shared::TICK_TIME;
         }
     }
 
@@ -254,7 +251,6 @@ impl Server {
             && shared::is_f32_valid(yaw)
             && shared::is_f32_valid(pitch)
         {
-            let yaw = f32::clamp(yaw, MIN_YAW, MAX_YAW);
             let pitch = f32::clamp(pitch, MIN_PITCH, MAX_PITCH);
             println!(
                 "transforming the client {} with id {} from old position ({}, {}, {}) yaw ({}) and pitch ({})

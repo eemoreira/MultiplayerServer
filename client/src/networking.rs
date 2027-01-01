@@ -1,4 +1,6 @@
+use lerp::Lerp;
 use shared::{Position, Serializable, ServerMessage};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::net::UdpSocket;
 use std::time;
@@ -8,7 +10,13 @@ pub struct Client {
     socket: UdpSocket,
     id: Option<u64>,
     last_heartbeat: Option<time::Instant>,
-    state: shared::GameState,
+
+    last_tick_state: shared::GameState,
+    last_tick_state_instant: time::Instant,
+
+    state: HashMap<u64, shared::PlayerState>,
+    state_instant: time::Instant,
+
     server_addr: SocketAddr,
 }
 
@@ -19,7 +27,10 @@ impl Client {
         let server_addr = shared::get_server_addr()?;
         Ok(Client {
             socket,
-            state: shared::GameState::new(Vec::new()),
+            last_tick_state: shared::GameState::new(Vec::new()),
+            last_tick_state_instant: time::Instant::now(),
+            state: HashMap::new(),
+            state_instant: time::Instant::now(),
             last_heartbeat: None,
             id: None,
             server_addr,
@@ -29,8 +40,50 @@ impl Client {
     pub fn set_id(&mut self, id: u64) {
         self.id = Some(id);
     }
+
     pub fn set_state(&mut self, state: shared::GameState) {
-        self.state = state;
+        let last_players: Vec<shared::PlayerState> = self
+            .state
+            .iter()
+            .map(|(_, player)| player.clone())
+            .collect();
+
+        self.last_tick_state = shared::GameState::new(last_players);
+        self.last_tick_state_instant = self.state_instant;
+        self.state.clear();
+        for player in state.players() {
+            self.state.insert(player.id(), player.clone());
+        }
+        self.state_instant = time::Instant::now();
+    }
+
+    pub fn get_interpolated_state(&self) -> shared::GameState {
+        if let Some(delta) = time::Instant::now().checked_duration_since(self.state_instant) {
+            let t = f32::clamp(delta.div_duration_f32(shared::TICK_TIME), 0.0, 1.0);
+            let interpolated_players: Vec<shared::PlayerState> = self
+                .last_tick_state
+                .players()
+                .iter()
+                .map(|player| {
+                    if let Some(oth_player) = self.state.get(&player.id()) {
+                        let x = player.pos().x().lerp(oth_player.pos().x(), t);
+                        let y = player.pos().y().lerp(oth_player.pos().y(), t);
+                        let z = player.pos().z().lerp(oth_player.pos().z(), t);
+                        let pos = Position::new(x, y, z);
+                        let yaw = player.yaw().lerp(oth_player.yaw(), t);
+                        let pitch = player.pitch().lerp(oth_player.pitch(), t);
+                        let id = player.id();
+                        let model_id = player.model_id();
+                        shared::PlayerState::new(pos, yaw, pitch, id, model_id)
+                    } else {
+                        player.clone()
+                    }
+                })
+                .collect();
+            shared::GameState::new(interpolated_players)
+        } else {
+            self.read_state()
+        }
     }
 
     pub fn set_model_id(&mut self, model_id: u8) -> std::io::Result<()> {
@@ -91,8 +144,13 @@ impl Client {
         Ok(())
     }
 
-    pub fn read_state(&self) -> &shared::GameState {
-        &self.state
+    pub fn read_state(&self) -> shared::GameState {
+        shared::GameState::new(
+            self.state
+                .iter()
+                .map(|(_, player)| player.clone())
+                .collect(),
+        )
     }
 
     pub fn poll(&mut self) -> std::io::Result<()> {
@@ -144,5 +202,4 @@ impl Client {
     pub fn id(&self) -> Option<u64> {
         self.id
     }
-
 }
